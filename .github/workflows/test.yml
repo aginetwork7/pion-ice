@@ -1,0 +1,41 @@
+# aginetwork7 fork: pion's CI calls reusable workflows from pion/.goassets,
+# which do not run here; this one replaces them.
+name: test
+
+on:
+  push:
+    branches: [ 'release/**' ]
+  pull_request:
+    branches: [ 'release/**' ]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: [ '1.24', '1.25' ] # the versions upstream tests v4.4.x with
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ matrix.go }}
+
+      - name: go mod tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./... -race -count=1 -timeout 15m
