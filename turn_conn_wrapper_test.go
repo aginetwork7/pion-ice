@@ -9,17 +9,16 @@ package ice
 import (
 	"crypto/tls"
 	"net"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/pion/dtls/v3/pkg/crypto/selfsign"
-	"github.com/pion/stun/v3"
-	"github.com/pion/transport/v3"
-	"github.com/pion/transport/v3/stdnet"
-	"github.com/pion/transport/v3/test"
-	"github.com/pion/turn/v4"
+	"github.com/pion/stun/v4"
+	transport "github.com/pion/transport/v5"
+	"github.com/pion/transport/v5/stdnet"
+	"github.com/pion/transport/v5/test"
+	"github.com/pion/turn/v5"
 	"github.com/stretchr/testify/require"
 )
 
@@ -64,11 +63,11 @@ func gatherTURNS(t *testing.T, n transport.Net) Candidate {
 
 	certificate, err := selfsign.GenerateSelfSigned()
 	require.NoError(t, err)
-	port := randomPort(t)
-	listener, err := tls.Listen("tcp", localhostIPStr+":"+strconv.Itoa(port), &tls.Config{ //nolint:gosec
+	listener, err := tls.Listen("tcp", localhostIPStr+":0", &tls.Config{ //nolint:gosec
 		Certificates: []tls.Certificate{certificate},
 	})
 	require.NoError(t, err)
+	port := listener.Addr().(*net.TCPAddr).Port //nolint:forcetypeassert
 	server, err := turn.NewServer(turn.ServerConfig{
 		Realm:       "pion.ly",
 		AuthHandler: optimisticAuthHandler,
