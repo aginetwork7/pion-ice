@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 //go:build !js
-// +build !js
 
 package ice
 
@@ -28,6 +27,7 @@ type wrappingNet struct {
 	transport.Net
 	mu     sync.Mutex
 	protos []string
+	conns  []net.Conn // the TLS connections it was handed
 	writes [][]byte
 	keep   bool // return nil: the agent keeps its own connection
 }
@@ -36,6 +36,7 @@ func (n *wrappingNet) WrapTURNConn(conn net.Conn, relayProtocol string) net.Conn
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.protos = append(n.protos, relayProtocol)
+	n.conns = append(n.conns, conn)
 	if n.keep {
 		return nil
 	}
@@ -48,6 +49,12 @@ type recordingConn struct {
 	n *wrappingNet
 }
 
+// wrappedAddr is the local address recordingConn reports: of the family of
+// the connection it wraps, but not its address.
+var wrappedAddr = &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 9} //nolint:gochecknoglobals
+
+func (c *recordingConn) LocalAddr() net.Addr { return wrappedAddr }
+
 func (c *recordingConn) Write(b []byte) (int, error) {
 	c.n.mu.Lock()
 	c.n.writes = append(c.n.writes, append([]byte(nil), b...))
@@ -57,8 +64,8 @@ func (c *recordingConn) Write(b []byte) (int, error) {
 }
 
 // gatherTURNS gathers a relay candidate from a TURN server behind TLS
-// through n, and returns it.
-func gatherTURNS(t *testing.T, n transport.Net) Candidate {
+// through agentNet, closes the agent, and returns the candidate.
+func gatherTURNS(t *testing.T, agentNet transport.Net) Candidate {
 	t.Helper()
 
 	certificate, err := selfsign.GenerateSelfSigned()
@@ -85,7 +92,7 @@ func gatherTURNS(t *testing.T, n transport.Net) Candidate {
 		CandidateTypes:     []CandidateType{CandidateTypeRelay},
 		InsecureSkipVerify: true,
 		NetworkTypes:       supportedNetworkTypes(),
-		Net:                n,
+		Net:                agentNet,
 		Urls: []*stun.URI{{
 			Scheme:   stun.SchemeTypeTURNS,
 			Host:     localhostIPStr,
@@ -114,7 +121,7 @@ func gatherTURNS(t *testing.T, n transport.Net) Candidate {
 	case c := <-gathered:
 		return c
 	case <-time.After(10 * time.Second):
-		t.Fatal("no relay candidate over TLS")
+		require.Fail(t, "no relay candidate over TLS")
 
 		return nil
 	}
@@ -127,18 +134,28 @@ func TestTURNConnWrapperTLS(t *testing.T) {
 
 	base, err := stdnet.NewNet()
 	require.NoError(t, err)
-	n := &wrappingNet{Net: base}
-	c := gatherTURNS(t, n)
+	wrapper := &wrappingNet{Net: base}
+	c := gatherTURNS(t, wrapper)
 
 	relay, ok := c.(*CandidateRelay)
 	require.True(t, ok)
 	require.Equal(t, relayProtocolTLS, relay.RelayProtocol())
 
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	require.Equal(t, []string{relayProtocolTLS}, n.protos)
-	require.NotEmpty(t, n.writes)
-	for _, w := range n.writes {
+	wrapper.mu.Lock()
+	defer wrapper.mu.Unlock()
+	require.Equal(t, []string{relayProtocolTLS}, wrapper.protos)
+
+	// The related address is the TLS connection's, not the wrapper's.
+	local, ok := wrapper.conns[0].LocalAddr().(*net.TCPAddr)
+	require.True(t, ok)
+	require.Equal(t, &CandidateRelatedAddress{Address: local.IP.String(), Port: local.Port}, relay.RelatedAddress())
+
+	// The agent is closed: it closed the wrapper, and that the connection.
+	_, err = wrapper.conns[0].Write([]byte{0})
+	require.ErrorIs(t, err, net.ErrClosed)
+
+	require.NotEmpty(t, wrapper.writes)
+	for _, w := range wrapper.writes {
 		require.True(t, stun.IsMessage(w), "write is not one STUN message: % x", w)
 	}
 }
@@ -149,14 +166,14 @@ func TestTURNConnWrapperKeep(t *testing.T) {
 
 	base, err := stdnet.NewNet()
 	require.NoError(t, err)
-	n := &wrappingNet{Net: base, keep: true}
-	c := gatherTURNS(t, n)
+	wrapper := &wrappingNet{Net: base, keep: true}
+	c := gatherTURNS(t, wrapper)
 	require.Equal(t, CandidateTypeRelay, c.Type())
 
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	require.Equal(t, []string{relayProtocolTLS}, n.protos)
-	require.Empty(t, n.writes)
+	wrapper.mu.Lock()
+	defer wrapper.mu.Unlock()
+	require.Equal(t, []string{relayProtocolTLS}, wrapper.protos)
+	require.Empty(t, wrapper.writes)
 }
 
 // A Net without the method changes nothing.

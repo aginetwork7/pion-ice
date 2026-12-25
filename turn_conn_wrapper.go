@@ -13,8 +13,23 @@ import "net"
 // message per Write, and runs the client over the connection returned.
 // relayProtocol is "tls". A nil return keeps conn.
 //
-// The returned connection's LocalAddr is not used: the relay candidate's
-// related address is taken from conn before the call.
+// A non-nil return owns conn: from then on the agent reads, writes and
+// closes only the connection returned, so its Close must close conn. Its
+// Write may be called from several goroutines at once, and each message
+// must reach conn whole.
+//
+// The returned connection's LocalAddr must be a *net.TCPAddr of conn's
+// address family, as conn's own is: unless the agent gathers relay
+// candidates of one family only, the TURN client asks for a relay address
+// of the family it finds there, and for IPv4 if it finds none. The relay
+// candidate's related address is taken from conn, not from it.
+//
+// WrapTURNConn is called while gathering, from one goroutine per URL,
+// network type and local address, so calls may be concurrent, and a server
+// given by name may be wrapped once over IPv4 and once over IPv6. It must
+// not block: it is given no context, and Agent.Close waits for it.
+//
+// It is not called for a relay dialed through AgentConfig.ProxyDialer.
 type TURNConnWrapper interface {
 	WrapTURNConn(conn net.Conn, relayProtocol string) net.Conn
 }
