@@ -1217,7 +1217,7 @@ func (a *Agent) gatherCandidatesRelay(ctx context.Context, urls []*stun.URI, gen
 						relAddr = conn.LocalAddr().(*net.TCPAddr).IP.String() //nolint:forcetypeassert
 						relPort = conn.LocalAddr().(*net.TCPAddr).Port        //nolint:forcetypeassert
 						relayProtocol = relayProtocolTLS
-						locConn = turn.NewSTUNConn(conn)
+						locConn = turn.NewSTUNConn(a.wrapTURNConn(conn, relayProtocol))
 					default:
 						a.log.Warnf("Unable to handle URL in gatherCandidatesRelay %v", url)
 

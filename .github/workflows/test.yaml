@@ -19,15 +19,28 @@ on:
   pull_request:
 
 jobs:
+  # aginetwork7 fork: pion's test.reusable.yml ends with a Codecov upload
+  # that fails the job without the CODECOV_TOKEN secret, which this fork
+  # does not have. Its tests are run here, without the coverage.
   test:
-    uses: pion/.goassets/.github/workflows/test.reusable.yml@main
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
     strategy:
       matrix:
         go: ["1.25", "1.24"] # auto-update/supported-go-version-list
       fail-fast: false
-    with:
-      go-version: ${{ matrix.go }}
-    secrets: inherit
+    name: Go ${{ matrix.go }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+
+      - name: Run test
+        run: go test -bench=. -v -race ./...
 
   test-i386:
     uses: pion/.goassets/.github/workflows/test-i386.reusable.yml@main
